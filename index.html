@@ -123,9 +123,33 @@ function dropMoves(s,side,item){var out=[];for(var r=0;r<9;r++)for(var c=0;c<9;c
 function allMoves(s,side){var out=[];for(var r=0;r<9;r++)for(var c=0;c<9;c++){var p=s.board[r][c];if(p&&p.side===side)legalMovesFor(s,r,c).forEach(function(to){out.push({from:[r,c],to:to});});}s.hands[side].forEach(function(item){dropMoves(s,side,item).forEach(function(to){out.push({drop:true,side:side,handId:item.id,to:to});});});return out;}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 function setMessage(s){$("message").innerHTML=s;}
-function broadcast(){if(conn&&conn.open)conn.send({type:"state",state:state,history:history});}
-function completeMove(m,promotion){var moving=m.drop?null:state.board[m.from[0]][m.from[1]],next=applyRaw(state,m,promotion);if(!next)return;next.turn=state.turn==="shogi"?"chess":"shogi";next.check=inCheck(next.board,next.turn)?next.turn:null;var moves=allMoves(next,next.turn);if(moves.length===0)next.winner=next.check?state.turn:"draw";state=next;selected=null;legal=[];pendingPromotion=null;$("promotion").classList.add("hidden");
-var isCastle=!m.drop&&moving&&moving.game==="chess"&&moving.kind==="K"&&m.from[0]===0&&m.from[1]===5&&m.to[0]===0&&(m.to[1]===3||m.to[1]===7);var desc=m.drop?"drops "+(names[m.handKind]||m.handKind):isCastle?"Chess castles "+(m.to[1]===7?"kingside":"queenside"):(moving.game==="shogi"?"Shogi ":"Chess ")+(names[moving.kind]||moving.kind)+(promotion?" promotes"+(typeof promotion==="string"?" to "+(names[promotion]||promotion):""):"")+" to "+files[m.to[1]]+(9-m.to[0]);history.unshift(desc);render();if(mode==="host")broadcast();
+function broadcast(move){if(conn&&conn.open)conn.send({type:"state",state:state,history:history,move:move||null});}
+function animationPaths(m){
+if(!m||m.drop||!m.from||!m.to)return [];
+var board=$("board");
+function rectAt(pos){var cell=board.querySelector('.sq[data-r="'+pos[0]+'"][data-c="'+pos[1]+'"]');return cell?cell.getBoundingClientRect():null;}
+var paths=[],fromRect=rectAt(m.from);
+if(fromRect&&rectAt(m.to))paths.push({from:fromRect,to:m.to});
+var p=state.board[m.from[0]][m.from[1]];
+var castle=p&&p.game==="chess"&&p.kind==="K"&&m.from[0]===0&&m.from[1]===5&&m.to[0]===0&&(m.to[1]===3||m.to[1]===7);
+if(castle){var rookFrom=m.to[1]===7?[0,8]:[0,0],rookTo=m.to[1]===7?[0,6]:[0,4],rookRect=rectAt(rookFrom);if(rookRect&&rectAt(rookTo))paths.push({from:rookRect,to:rookTo});}
+return paths;
+}
+function playMoveAnimations(paths){
+if(!paths||!paths.length)return;
+if(window.matchMedia&&window.matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+var board=$("board");
+paths.forEach(function(path){
+var cell=board.querySelector('.sq[data-r="'+path.to[0]+'"][data-c="'+path.to[1]+'"]');
+var piece=cell&&cell.querySelector(".piece");
+if(!piece||!piece.animate)return;
+var end=cell.getBoundingClientRect(),dx=path.from.left-end.left,dy=path.from.top-end.top;
+if(Math.abs(dx)<1&&Math.abs(dy)<1)return;
+piece.animate([{translate:dx+"px "+dy+"px"},{translate:"0px 0px"}],{duration:240,easing:"cubic-bezier(.2,.8,.2,1)"});
+});
+}
+function completeMove(m,promotion){var paths=animationPaths(m),moving=m.drop?null:state.board[m.from[0]][m.from[1]],next=applyRaw(state,m,promotion);if(!next)return;next.turn=state.turn==="shogi"?"chess":"shogi";next.check=inCheck(next.board,next.turn)?next.turn:null;var moves=allMoves(next,next.turn);if(moves.length===0)next.winner=next.check?state.turn:"draw";state=next;selected=null;legal=[];pendingPromotion=null;$("promotion").classList.add("hidden");
+var isCastle=!m.drop&&moving&&moving.game==="chess"&&moving.kind==="K"&&m.from[0]===0&&m.from[1]===5&&m.to[0]===0&&(m.to[1]===3||m.to[1]===7);var desc=m.drop?"drops "+(names[m.handKind]||m.handKind):isCastle?"Chess castles "+(m.to[1]===7?"kingside":"queenside"):(moving.game==="shogi"?"Shogi ":"Chess ")+(names[moving.kind]||moving.kind)+(promotion?" promotes"+(typeof promotion==="string"?" to "+(names[promotion]||promotion):""):"")+" to "+files[m.to[1]]+(9-m.to[0]);history.unshift(desc);render();playMoveAnimations(paths);if(mode==="host")broadcast(m);
 if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong> "+(state.winner==="draw"?"No legal moves remain.":"Checkmate."));
 else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage(state.turn+" to move.");
 }
@@ -187,7 +211,7 @@ var timer=setTimeout(function(){if(!finished){finished=true;if(conn){conn.close(
 peer.on("open",function(){
 conn=peer.connect(roomPeerId(code),{reliable:true});
 conn.on("open",function(){finished=true;clearTimeout(timer);setNet("Connected · Playing Chess",true);$("chessName").textContent="You · Guest";setMessage("<strong>Connected.</strong> You are the Chess army.");});
-conn.on("data",function(msg){if(msg&&msg.type==="state"){state=msg.state;history=msg.history||[];selected=null;legal=[];render();if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}else if(msg&&msg.type==="rejected"){setMessage("<strong>Move rejected.</strong> "+escapeHtml(msg.reason||"Illegal move."));}});
+conn.on("data",function(msg){if(msg&&msg.type==="state"){var paths=animationPaths(msg.move);state=msg.state;history=msg.history||[];selected=null;legal=[];render();playMoveAnimations(paths);if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}else if(msg&&msg.type==="rejected"){setMessage("<strong>Move rejected.</strong> "+escapeHtml(msg.reason||"Illegal move."));}});
 conn.on("error",function(e){finished=true;clearTimeout(timer);$("joinRoom").disabled=false;setNet("Could not join");setMessage("<strong>Connection failed:</strong> "+escapeHtml(e&&e.type||e&&e.message||"unknown error")+". Check the room code and host connection.");});
 conn.on("close",function(){setNet("Host disconnected");setMessage("<strong>Host disconnected.</strong> The match is paused.");});
 });
