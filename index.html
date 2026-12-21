@@ -15,7 +15,7 @@
 <div class="layout"><main class="board-card"><div class="board-head"><h2>Battlefield · 9 × 9</h2><span class="turn" id="turnLabel">Shogi to move</span></div><div class="board" id="board" aria-label="Hybrid Chess board"></div><div class="promotion hidden" id="promotion"><span>Promote this Shogi piece?</span><button class="primary" id="promoteYes">Promote</button><button id="promoteNo">Keep original</button></div><p class="mobile-note">Tap one of your pieces, then a highlighted square. Rotate to landscape for a larger board.</p></main>
 <aside class="side"><section class="side-card"><h3>Shogi reserve</h3><div class="reserve" id="shogiReserve"></div></section><section class="side-card"><h3>Chess reserve</h3><div class="reserve" id="chessReserve"></div></section><section class="side-card"><h3>Match controls</h3><div class="actions"><button id="newGame">New local game</button><button class="danger" id="leaveRoom">Leave room</button></div><div class="hint">Captured pieces join the capturer's reserve and can be dropped onto an empty square. Kings cannot be captured.</div></section><section class="side-card"><h3>Move history</h3><div class="log" id="log"><div>Game ready.</div></div></section></aside></div>
 <div class="footer">Hybrid Chess is an original variant. Online rooms use peer-to-peer connections. The host must keep this page open.</div></div>
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js'"></script>
 <script>
 (function(){
 "use strict";
@@ -138,12 +138,58 @@ if(selected&&legal.some(function(m){return m[0]===r&&m[1]===c;})){var m={from:se
 var p2=state.board[r][c];if(p2&&p2.side===state.turn&&(mode==="local"||(mode==="host"&&p2.side==="shogi")||(mode==="guest"&&p2.side==="chess"))){selected=[r,c];legal=legalMovesFor(state,r,c);render();}else{selected=null;legal=[];render();}}
 function reset(){state=initial();selected=null;legal=[];pendingPromotion=null;history=[];$("promotion").classList.add("hidden");render();}
 function setNet(s,on){$("netStatus").textContent=s;$("netDot").classList.toggle("on",!!on);}
-function startHost(){if(!window.Peer){setMessage("<strong>Peer connection library did not load.</strong> Reload while connected to the internet.");return;}var code=Math.random().toString(36).slice(2,8).toUpperCase();room=code;role="host";mode="host";$("createRoom").disabled=true;setNet("Creating room…");peer=new Peer("hybrid-chess-"+code);
-peer.on("open",function(){$("hostRoom").classList.remove("hidden");$("roomCode").textContent=code;var u=new URL(location.href);u.searchParams.set("room",code);$("shareUrl").value=u.toString();setNet("Room open · Hosting Shogi",true);$("shogiName").textContent="You · Host";setMessage("<strong>Room created.</strong> Share the code. You play Shogi; your friend plays Chess.");});
-peer.on("connection",function(c){if(conn){c.close();return;}conn=c;conn.on("open",function(){conn.send({type:"state",state:state,history:history});$("chessName").textContent="Opponent connected";$("hostHint").textContent="Opponent connected. Match is live.";setNet("Opponent connected",true);setMessage("<strong>Opponent joined.</strong> You are Shogi. Make the first move.");});conn.on("data",function(msg){if(!msg||msg.type!=="move"||state.turn!=="chess"||state.winner)return;var m=msg.move;if(!validateMove(state,m,"chess")){conn.send({type:"rejected",reason:"Illegal move"});return;}if(m.drop){var item=state.hands.chess.find(function(v){return v.id===m.handId;});completeMove({drop:true,side:"chess",handId:item.id,handKind:item.kind,to:m.to},false);}else{completeMove({from:m.from,to:m.to},!!m.promote);}});
-conn.on("close",function(){setNet("Opponent disconnected");$("chessName").textContent="Disconnected";setMessage("<strong>Opponent disconnected.</strong> They can rejoin with the same code while your room stays open.");});});
-peer.on("error",function(e){setNet("Connection error");$("createRoom").disabled=false;setMessage("<strong>Could not create room:</strong> "+escapeHtml(e.type||e.message));});}
-function join(){var code=$("joinCode").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code)){setMessage("<strong>Enter a six-character room code.</strong>");return;}if(!window.Peer){setMessage("<strong>Peer connection library did not load.</strong>");return;}role="guest";mode="guest";room=code;setNet("Connecting…");$("joinRoom").disabled=true;peer=new Peer();peer.on("open",function(){conn=peer.connect("hybrid-chess-"+code,{reliable:true});conn.on("open",function(){setNet("Connected · Playing Chess",true);$("chessName").textContent="You · Guest";setMessage("<strong>Connected.</strong> You are the Chess army.");});conn.on("data",function(msg){if(msg&&msg.type==="state"){state=msg.state;history=msg.history||[];selected=null;legal=[];render();if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}else if(msg&&msg.type==="rejected"){setMessage("<strong>Move rejected.</strong> "+escapeHtml(msg.reason||"Illegal move."));}});conn.on("close",function(){setNet("Host disconnected");setMessage("<strong>Host disconnected.</strong> The match is paused.");});});peer.on("error",function(e){setNet("Could not join");$("joinRoom").disabled=false;setMessage("<strong>Could not join room:</strong> "+escapeHtml(e.type||e.message)+". Check the code.");});}
+function peerOptions(){return{host:"0.peerjs.com",port:443,path:"/",secure:true,debug:1};}
+function roomPeerId(code){return "hybridchess"+code;}
+function startHost(){
+if(!window.Peer){setMessage("<strong>PeerJS could not load.</strong> Check your internet connection, then reload this page.");return;}
+if(peer){peer.destroy();peer=null;}
+var code=Math.random().toString(36).slice(2,8).toUpperCase();if(code.length!==6)code=(code+"ABCDEF").slice(0,6);
+room=code;role="host";mode="host";$("createRoom").disabled=true;setNet("Connecting to room server…");
+var attempts=0;
+function createPeerId(){
+attempts++;peer=new Peer(roomPeerId(code),peerOptions());
+peer.on("open",function(){
+$("hostRoom").classList.remove("hidden");$("roomCode").textContent=code;
+var u=new URL(location.href);u.searchParams.set("room",code);$("shareUrl").value=u.toString();
+setNet("Room open · Hosting Shogi",true);$("shogiName").textContent="You · Host";
+setMessage("<strong>Room created.</strong> Share the code. You play Shogi; your friend plays Chess.");
+});
+peer.on("connection",function(c){
+if(conn){c.close();return;}conn=c;
+conn.on("open",function(){conn.send({type:"state",state:state,history:history});$("chessName").textContent="Opponent connected";$("hostHint").textContent="Opponent connected. Match is live.";setNet("Opponent connected",true);setMessage("<strong>Opponent joined.</strong> You are Shogi. Make the first move.");});
+conn.on("data",function(msg){if(!msg||msg.type!=="move"||state.turn!=="chess"||state.winner)return;var m=msg.move;if(!validateMove(state,m,"chess")){conn.send({type:"rejected",reason:"Illegal move"});return;}if(m.drop){var item=state.hands.chess.find(function(v){return v.id===m.handId;});completeMove({drop:true,side:"chess",handId:item.id,handKind:item.kind,to:m.to},false);}else{completeMove({from:m.from,to:m.to},!!m.promote);}});
+conn.on("error",function(e){setNet("Connection error");setMessage("<strong>Opponent connection error:</strong> "+escapeHtml(e&&e.type||e&&e.message||"unknown error"));});
+conn.on("close",function(){setNet("Opponent disconnected");$("chessName").textContent="Disconnected";setMessage("<strong>Opponent disconnected.</strong> They can rejoin with the same code while your room stays open.");});
+});
+peer.on("error",function(e){
+var type=e&&e.type||"unknown error";
+if(type==="unavailable-id"&&attempts<4){peer.destroy();createPeerId();return;}
+setNet("Room server error");$("createRoom").disabled=false;
+setMessage("<strong>Could not create room:</strong> "+escapeHtml(type)+". "+(type==="network"||type==="server-error"?"The PeerJS room server could not be reached. Check your network or try again.":"Try creating a new room."));
+});
+peer.on("disconnected",function(){if(peer&&!peer.destroyed){setNet("Reconnecting to room server…");try{peer.reconnect();}catch(e){setMessage("<strong>Room server disconnected.</strong> Please create a new room.");}}});
+}
+createPeerId();
+}
+function join(){
+var code=$("joinCode").value.trim().toUpperCase();
+if(!/^[A-Z0-9]{6}$/.test(code)){setMessage("<strong>Enter a six-character room code.</strong>");return;}
+if(!window.Peer){setMessage("<strong>PeerJS could not load.</strong> Check your internet connection, then reload this page.");return;}
+if(peer){peer.destroy();peer=null;}conn=null;
+role="guest";mode="guest";room=code;setNet("Connecting to room server…");$("joinRoom").disabled=true;
+peer=new Peer(peerOptions());
+var finished=false;
+var timer=setTimeout(function(){if(!finished){finished=true;$("joinRoom").disabled=false;setNet("Connection timed out");setMessage("<strong>Could not reach that room.</strong> Check the code and make sure the host still has the room open, then try again.");}},18000);
+peer.on("open",function(){
+conn=peer.connect(roomPeerId(code),{reliable:true});
+conn.on("open",function(){finished=true;clearTimeout(timer);setNet("Connected · Playing Chess",true);$("chessName").textContent="You · Guest";setMessage("<strong>Connected.</strong> You are the Chess army.");});
+conn.on("data",function(msg){if(msg&&msg.type==="state"){state=msg.state;history=msg.history||[];selected=null;legal=[];render();if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}else if(msg&&msg.type==="rejected"){setMessage("<strong>Move rejected.</strong> "+escapeHtml(msg.reason||"Illegal move."));}});
+conn.on("error",function(e){finished=true;clearTimeout(timer);$("joinRoom").disabled=false;setNet("Could not join");setMessage("<strong>Connection failed:</strong> "+escapeHtml(e&&e.type||e&&e.message||"unknown error")+". Check the room code and host connection.");});
+conn.on("close",function(){setNet("Host disconnected");setMessage("<strong>Host disconnected.</strong> The match is paused.");});
+});
+peer.on("error",function(e){finished=true;clearTimeout(timer);$("joinRoom").disabled=false;var type=e&&e.type||"unknown error";setNet("Could not join");setMessage("<strong>Could not join room:</strong> "+escapeHtml(type)+". "+(type==="peer-unavailable"?"No active host was found for that code. Ask the host to create a new room.":"Check your internet connection and try again."));});
+peer.on("disconnected",function(){if(peer&&!peer.destroyed){try{peer.reconnect();}catch(e){}}});
+}
 function leave(){if(conn){conn.close();conn=null;}if(peer){peer.destroy();peer=null;}mode="local";role=null;room=null;$("createRoom").disabled=false;$("joinRoom").disabled=false;$("hostRoom").classList.add("hidden");$("shogiName").textContent="Local player";$("chessName").textContent="Local player";setNet("Offline · Local game");reset();setMessage("<strong>Local practice:</strong> You can play both sides on this device.");}
 $("createRoom").onclick=startHost;$("joinRoom").onclick=join;$("newGame").onclick=function(){if(mode!=="local"){setMessage("<strong>Online match:</strong> Leave the room before starting a local game.");return;}reset();setMessage("<strong>New game.</strong> Shogi moves first.");};$("leaveRoom").onclick=leave;
 $("copyInvite").onclick=function(){var input=$("shareUrl");input.select();if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(input.value).then(function(){$("copyInvite").textContent="Copied!";}).catch(function(){document.execCommand("copy");});else document.execCommand("copy");};
