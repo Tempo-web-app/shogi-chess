@@ -95,6 +95,7 @@ if(!Array.isArray(m.from)||m.from.length!==2||!inside(m.from[0],m.from[1]))retur
 var p=s.board[m.from[0]][m.from[1]];
 if(!p||p.side!==side||!legalMovesFor(s,m.from[0],m.from[1]).some(function(q){return q[0]===m.to[0]&&q[1]===m.to[1];}))return false;
 if(m.promote&&!canPromote(p,m.from[0],m.to[0]))return false;
+if(p.game==="shogi"&&deadRank(p,m.to[0])&&!m.promote)return false;
 next=applyRaw(s,{from:m.from,to:m.to},!!m.promote);
 }
 return !!next&&!inCheck(next.board,side);
