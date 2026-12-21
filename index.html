@@ -49,7 +49,31 @@ else if(p.kind==="L")out=out.concat(ray(b,r,c,[[f,0]],p));
 else if(p.kind==="R"||p.kind==="B"){var sd=p.kind==="R"?[[1,0],[-1,0],[0,1],[0,-1]]:[[1,1],[1,-1],[-1,1],[-1,-1]];out=out.concat(ray(b,r,c,sd,p));if(p.promoted){var extra=p.kind==="R"?[[1,1],[1,-1],[-1,1],[-1,-1]]:[[1,0],[-1,0],[0,1],[0,-1]];extra.forEach(function(d){add(d[0],d[1]);});}}}
 return out;}
 function kingPos(b,side){for(var r=0;r<9;r++)for(var c=0;c<9;c++){var p=b[r][c];if(p&&p.side===side&&p.kind==="K")return[r,c];}return null;}
-function attacked(b,r,c,by){for(var y=0;y<9;y++)for(var x=0;x<9;x++){var p=b[y][x];if(p&&p.side===by&&pseudo(b,y,x,true).some(function(q){return q[0]===r&&q[1]===c;}))return true;}return false;}
+function pathClear(b,r,c,tr,tc){var dr=Math.sign(tr-r),dc=Math.sign(tc-c),y=r+dr,x=c+dc;while(y!==tr||x!==tc){if(b[y][x])return false;y+=dr;x+=dc;}return true;}
+function pieceAttacks(b,r,c,tr,tc){
+var p=b[r][c];if(!p||!inside(tr,tc)||(r===tr&&c===tc))return false;
+var dr=tr-r,dc=tc-c,ar=Math.abs(dr),ac=Math.abs(dc),f=forward(p);
+if(p.game==="chess"){
+if(p.kind==="K")return ar<=1&&ac<=1;
+if(p.kind==="N")return(ar===2&&ac===1)||(ar===1&&ac===2);
+if(p.kind==="P")return dr===f&&ac===1;
+if(p.kind==="R")return(dr===0||dc===0)&&pathClear(b,r,c,tr,tc);
+if(p.kind==="B")return ar===ac&&pathClear(b,r,c,tr,tc);
+if(p.kind==="Q")return(dr===0||dc===0||ar===ac)&&pathClear(b,r,c,tr,tc);
+return false;
+}
+var goldLike=p.promoted&&["P","L","N","S"].indexOf(p.kind)>=0;
+if(p.kind==="K")return ar<=1&&ac<=1;
+if(p.kind==="G"||goldLike)return (dr===f&&ac<=1)||(dr===0&&ac===1)||(dr===-f&&dc===0);
+if(p.kind==="S")return(dr===f&&ac<=1)||(dr===-f&&ac===1);
+if(p.kind==="N")return dr===2*f&&ac===1;
+if(p.kind==="P")return dr===f&&dc===0;
+if(p.kind==="L")return dc===0&&dr*f>0&&pathClear(b,r,c,tr,tc);
+if(p.kind==="R")return((dr===0||dc===0)&&pathClear(b,r,c,tr,tc))||(p.promoted&&ar===1&&ac===1);
+if(p.kind==="B")return(ar===ac&&pathClear(b,r,c,tr,tc))||(p.promoted&&ar+ac===1);
+return false;
+}
+function attacked(b,r,c,by){for(var y=0;y<9;y++)for(var x=0;x<9;x++){var p=b[y][x];if(p&&p.side===by&&pieceAttacks(b,y,x,r,c))return true;}return false;}
 function inCheck(b,side){var k=kingPos(b,side);return k?attacked(b,k[0],k[1],side==="shogi"?"chess":"shogi"):false;}
 function deadRank(p,r){if(p.game==="chess")return p.kind==="P"&&(p.side==="chess"?r===8:r===0);if(p.kind==="P"||p.kind==="L")return p.side==="shogi"?r===0:r===8;if(p.kind==="N")return p.side==="shogi"?r<=1:r>=7;return false;}
 function canPromote(p,r1,r2){return p.game==="shogi"&&p.side==="shogi"&&!p.promoted&&["K","G"].indexOf(p.kind)<0&&(r1<=2||r2<=2||deadRank(p,r2));}
@@ -58,6 +82,23 @@ if(m.drop){var h=hands[m.side],idx=h.findIndex(function(v){return v.id===m.handI
 var r=m.from[0],c=m.from[1],nr=m.to[0],nc=m.to[1],p=b[r][c];if(!p)return null;var cap=b[nr][nc];if(cap){if(cap.kind==="K")return null;hands[p.side].push({id:Math.random().toString(36).slice(2),kind:cap.kind,game:cap.game,promoted:false});}
 b[nr][nc]=piece(p.side,p.kind,p.game,p.promoted||promote);b[r][c]=null;return Object.assign({},s,{board:b,hands:hands});}
 function legalMovesFor(s,r,c){var p=s.board[r][c];if(!p)return[];return pseudo(s.board,r,c,false).filter(function(to){var n=applyRaw(s,{from:[r,c],to:to},false);return n&&!inCheck(n.board,p.side);});}
+function validateMove(s,m,side){
+if(!s||s.winner||!m||s.turn!==side||m.side&&m.side!==side||!Array.isArray(m.to)||m.to.length!==2||!inside(m.to[0],m.to[1]))return false;
+var next;
+if(m.drop){
+var item=s.hands[side].find(function(v){return v.id===m.handId;});
+if(!item||s.board[m.to[0]][m.to[1]])return false;
+if(!dropMoves(s,side,item).some(function(q){return q[0]===m.to[0]&&q[1]===m.to[1];}))return false;
+next=applyRaw(s,{drop:true,side:side,handId:item.id,to:m.to},false);
+}else{
+if(!Array.isArray(m.from)||m.from.length!==2||!inside(m.from[0],m.from[1]))return false;
+var p=s.board[m.from[0]][m.from[1]];
+if(!p||p.side!==side||!legalMovesFor(s,m.from[0],m.from[1]).some(function(q){return q[0]===m.to[0]&&q[1]===m.to[1];}))return false;
+if(m.promote&&!canPromote(p,m.from[0],m.to[0]))return false;
+next=applyRaw(s,{from:m.from,to:m.to},!!m.promote);
+}
+return !!next&&!inCheck(next.board,side);
+}
 function dropMoves(s,side,item){var out=[];for(var r=0;r<9;r++)for(var c=0;c<9;c++){if(s.board[r][c])continue;var test={board:s.board.map(function(row){return row.slice();}),hands:s.hands};test.board[r][c]=piece(side,item.kind,item.game,false);if(deadRank(test.board[r][c],r))continue;if(item.game==="shogi"&&item.kind==="P"&&s.board.some(function(row){var p=row[c];return p&&p.side===side&&p.game==="shogi"&&p.kind==="P"&&!p.promoted;}))continue;if(!inCheck(test.board,side))out.push([r,c]);}return out;}
 function allMoves(s,side){var out=[];for(var r=0;r<9;r++)for(var c=0;c<9;c++){var p=s.board[r][c];if(p&&p.side===side)legalMovesFor(s,r,c).forEach(function(to){out.push({from:[r,c],to:to});});}s.hands[side].forEach(function(item){dropMoves(s,side,item).forEach(function(to){out.push({drop:true,side:side,handId:item.id,to:to});});});return out;}
 function escapeHtml(s){return String(s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
@@ -68,7 +109,7 @@ var desc=m.drop?"drops "+(names[m.handKind]||m.handKind):(moving.game==="shogi"?
 if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong> "+(state.winner==="draw"?"No legal moves remain.":"Checkmate."));
 else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage(state.turn+" to move.");
 }
-function requestMove(m){if(mode==="guest"){if(conn&&conn.open)conn.send({type:"move",move:m});selected=null;legal=[];return render();}completeMove(m,false);}
+function requestMove(m,promote){m.side=m.side||state.turn;m.promote=!!promote;if(!validateMove(state,m,state.turn)){setMessage("<strong>Illegal move.</strong> The game engine rejected that move.");selected=null;legal=[];return render();}if(mode==="guest"){if(conn&&conn.open)conn.send({type:"move",move:m});selected=null;legal=[];return render();}completeMove(m,!!promote);}
 function renderHand(side){var el=$(side+"Reserve");el.innerHTML="";var items=state.hands[side];if(!items.length){el.innerHTML='<span class="empty">No captured pieces</span>';return;}
 items.forEach(function(item){var btn=document.createElement("button");var symbol=item.game==="chess"?glyph[item.kind]||item.kind:({R:"飛",B:"角",G:"金",S:"銀",N:"桂",L:"香",P:"歩",K:"王"})[item.kind];btn.textContent=symbol+" "+(names[item.kind]||item.kind);if(selected&&selected.handId===item.id)btn.classList.add("chosen");btn.disabled=!!state.winner||state.turn!==side||(mode==="host"&&side!=="shogi")||(mode==="guest"&&side!=="chess");btn.onclick=function(){selected={handId:item.id,side:side};legal=dropMoves(state,side,item);render();};el.appendChild(btn);});}
 function render(){var board=$("board");board.innerHTML="";for(var r=0;r<9;r++)for(var c=0;c<9;c++){var sq=document.createElement("button");sq.className="sq "+((r+c)%2?"dark-square":"");sq.dataset.r=r;sq.dataset.c=c;sq.setAttribute("aria-label",files[c]+(9-r));if(selected&&selected[0]===r&&selected[1]===c)sq.classList.add("selected");if(legal.some(function(m){return m[0]===r&&m[1]===c;})){sq.classList.add("legal");if(state.board[r][c])sq.classList.add("capture");}
@@ -76,20 +117,20 @@ var p=state.board[r][c];if(p){var span=document.createElement("span");span.class
 $("turnLabel").textContent=state.winner?(state.winner==="draw"?"Draw":state.winner+" wins"):state.turn+" to move";$("shogiPlayer").classList.toggle("active",state.turn==="shogi");$("chessPlayer").classList.toggle("active",state.turn==="chess");renderHand("shogi");renderHand("chess");$("log").innerHTML=history.map(function(x,i){return"<div>"+(history.length-i)+". "+escapeHtml(x)+"</div>";}).join("")||"<div>Game ready.</div>";}
 function clickSquare(r,c){if(state.winner||(mode==="host"&&state.turn!=="shogi")||(mode==="guest"&&state.turn!=="chess"))return;
 if(selected&&selected.handId){if(legal.some(function(m){return m[0]===r&&m[1]===c;})){var item=state.hands[selected.side].find(function(v){return v.id===selected.handId;});requestMove({drop:true,side:selected.side,handId:item.id,handKind:item.kind,to:[r,c]});}else{selected=null;legal=[];render();}return;}
-if(selected&&legal.some(function(m){return m[0]===r&&m[1]===c;})){var m={from:selected.slice(),to:[r,c]},p=state.board[selected[0]][selected[1]];if(mode!=="guest"&&canPromote(p,selected[0],r)){pendingPromotion=m;$("promotion").classList.remove("hidden");return;}requestMove(m);return;}
+if(selected&&legal.some(function(m){return m[0]===r&&m[1]===c;})){var m={from:selected.slice(),to:[r,c]},p=state.board[selected[0]][selected[1]];if(canPromote(p,selected[0],r)){pendingPromotion=m;$("promotion").classList.remove("hidden");return;}requestMove(m,false);return;}
 var p2=state.board[r][c];if(p2&&p2.side===state.turn&&(mode==="local"||(mode==="host"&&p2.side==="shogi")||(mode==="guest"&&p2.side==="chess"))){selected=[r,c];legal=legalMovesFor(state,r,c);render();}else{selected=null;legal=[];render();}}
 function reset(){state=initial();selected=null;legal=[];pendingPromotion=null;history=[];$("promotion").classList.add("hidden");render();}
 function setNet(s,on){$("netStatus").textContent=s;$("netDot").classList.toggle("on",!!on);}
 function startHost(){if(!window.Peer){setMessage("<strong>Peer connection library did not load.</strong> Reload while connected to the internet.");return;}var code=Math.random().toString(36).slice(2,8).toUpperCase();room=code;role="host";mode="host";$("createRoom").disabled=true;setNet("Creating room…");peer=new Peer("hybrid-chess-"+code);
 peer.on("open",function(){$("hostRoom").classList.remove("hidden");$("roomCode").textContent=code;var u=new URL(location.href);u.searchParams.set("room",code);$("shareUrl").value=u.toString();setNet("Room open · Hosting Shogi",true);$("shogiName").textContent="You · Host";setMessage("<strong>Room created.</strong> Share the code. You play Shogi; your friend plays Chess.");});
-peer.on("connection",function(c){if(conn){c.close();return;}conn=c;conn.on("open",function(){conn.send({type:"state",state:state,history:history});$("chessName").textContent="Opponent connected";$("hostHint").textContent="Opponent connected. Match is live.";setNet("Opponent connected",true);setMessage("<strong>Opponent joined.</strong> You are Shogi. Make the first move.");});conn.on("data",function(msg){if(!msg||msg.type!=="move"||state.turn!=="chess"||state.winner)return;var m=msg.move;if(!m||!m.to||!inside(m.to[0],m.to[1]))return;if(m.drop){var item=state.hands.chess.find(function(v){return v.id===m.handId;});if(!item||!dropMoves(state,"chess",item).some(function(q){return q[0]===m.to[0]&&q[1]===m.to[1];}))return;completeMove({drop:true,side:"chess",handId:item.id,handKind:item.kind,to:m.to},false);}else{if(!m.from||!inside(m.from[0],m.from[1]))return;var p=state.board[m.from[0]][m.from[1]];if(!p||p.side!=="chess"||!legalMovesFor(state,m.from[0],m.from[1]).some(function(q){return q[0]===m.to[0]&&q[1]===m.to[1];}))return;completeMove(m,false);}});
+peer.on("connection",function(c){if(conn){c.close();return;}conn=c;conn.on("open",function(){conn.send({type:"state",state:state,history:history});$("chessName").textContent="Opponent connected";$("hostHint").textContent="Opponent connected. Match is live.";setNet("Opponent connected",true);setMessage("<strong>Opponent joined.</strong> You are Shogi. Make the first move.");});conn.on("data",function(msg){if(!msg||msg.type!=="move"||state.turn!=="chess"||state.winner)return;var m=msg.move;if(!validateMove(state,m,"chess")){conn.send({type:"rejected",reason:"Illegal move"});return;}if(m.drop){var item=state.hands.chess.find(function(v){return v.id===m.handId;});completeMove({drop:true,side:"chess",handId:item.id,handKind:item.kind,to:m.to},false);}else{completeMove({from:m.from,to:m.to},!!m.promote);}});
 conn.on("close",function(){setNet("Opponent disconnected");$("chessName").textContent="Disconnected";setMessage("<strong>Opponent disconnected.</strong> They can rejoin with the same code while your room stays open.");});});
 peer.on("error",function(e){setNet("Connection error");$("createRoom").disabled=false;setMessage("<strong>Could not create room:</strong> "+escapeHtml(e.type||e.message));});}
-function join(){var code=$("joinCode").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code)){setMessage("<strong>Enter a six-character room code.</strong>");return;}if(!window.Peer){setMessage("<strong>Peer connection library did not load.</strong>");return;}role="guest";mode="guest";room=code;setNet("Connecting…");$("joinRoom").disabled=true;peer=new Peer();peer.on("open",function(){conn=peer.connect("hybrid-chess-"+code,{reliable:true});conn.on("open",function(){setNet("Connected · Playing Chess",true);$("chessName").textContent="You · Guest";setMessage("<strong>Connected.</strong> You are the Chess army.");});conn.on("data",function(msg){if(msg&&msg.type==="state"){state=msg.state;history=msg.history||[];selected=null;legal=[];render();if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}});conn.on("close",function(){setNet("Host disconnected");setMessage("<strong>Host disconnected.</strong> The match is paused.");});});peer.on("error",function(e){setNet("Could not join");$("joinRoom").disabled=false;setMessage("<strong>Could not join room:</strong> "+escapeHtml(e.type||e.message)+". Check the code.");});}
+function join(){var code=$("joinCode").value.trim().toUpperCase();if(!/^[A-Z0-9]{6}$/.test(code)){setMessage("<strong>Enter a six-character room code.</strong>");return;}if(!window.Peer){setMessage("<strong>Peer connection library did not load.</strong>");return;}role="guest";mode="guest";room=code;setNet("Connecting…");$("joinRoom").disabled=true;peer=new Peer();peer.on("open",function(){conn=peer.connect("hybrid-chess-"+code,{reliable:true});conn.on("open",function(){setNet("Connected · Playing Chess",true);$("chessName").textContent="You · Guest";setMessage("<strong>Connected.</strong> You are the Chess army.");});conn.on("data",function(msg){if(msg&&msg.type==="state"){state=msg.state;history=msg.history||[];selected=null;legal=[];render();if(state.winner)setMessage("<strong>"+(state.winner==="draw"?"Draw":state.winner.toUpperCase()+" wins!")+"</strong>");else if(state.check)setMessage("<strong>Check!</strong> "+state.turn+" King is under attack.");else setMessage("<strong>Match synced.</strong> "+state.turn+" to move.");}else if(msg&&msg.type==="rejected"){setMessage("<strong>Move rejected.</strong> "+escapeHtml(msg.reason||"Illegal move."));}});conn.on("close",function(){setNet("Host disconnected");setMessage("<strong>Host disconnected.</strong> The match is paused.");});});peer.on("error",function(e){setNet("Could not join");$("joinRoom").disabled=false;setMessage("<strong>Could not join room:</strong> "+escapeHtml(e.type||e.message)+". Check the code.");});}
 function leave(){if(conn){conn.close();conn=null;}if(peer){peer.destroy();peer=null;}mode="local";role=null;room=null;$("createRoom").disabled=false;$("joinRoom").disabled=false;$("hostRoom").classList.add("hidden");$("shogiName").textContent="Local player";$("chessName").textContent="Local player";setNet("Offline · Local game");reset();setMessage("<strong>Local practice:</strong> You can play both sides on this device.");}
 $("createRoom").onclick=startHost;$("joinRoom").onclick=join;$("newGame").onclick=function(){if(mode!=="local"){setMessage("<strong>Online match:</strong> Leave the room before starting a local game.");return;}reset();setMessage("<strong>New game.</strong> Shogi moves first.");};$("leaveRoom").onclick=leave;
 $("copyInvite").onclick=function(){var input=$("shareUrl");input.select();if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(input.value).then(function(){$("copyInvite").textContent="Copied!";}).catch(function(){document.execCommand("copy");});else document.execCommand("copy");};
-$("promoteYes").onclick=function(){if(pendingPromotion){completeMove(pendingPromotion,true);}};$("promoteNo").onclick=function(){if(pendingPromotion){var m=pendingPromotion;pendingPromotion=null;$("promotion").classList.add("hidden");completeMove(m,false);}};
+$("promoteYes").onclick=function(){if(pendingPromotion){var m=pendingPromotion;pendingPromotion=null;$("promotion").classList.add("hidden");requestMove(m,true);}};$("promoteNo").onclick=function(){if(pendingPromotion){var m=pendingPromotion;pendingPromotion=null;$("promotion").classList.add("hidden");requestMove(m,false);}};
 reset();var invite=new URLSearchParams(location.search).get("room");if(invite){$("joinCode").value=invite.toUpperCase();setMessage("<strong>Invite link detected.</strong> Press Join to enter the room.");}
 })();
 </script></body></html>
