@@ -98,7 +98,7 @@ if(emptyCols.some(function(c){return !!b[0][c];}))return false;
 var path=wing==="king"?[6,7]:[4,3];
 return !path.some(function(c){return attacked(b,0,c,"shogi");});
 }
-function legalMovesFor(s,r,c){var p=s.board[r][c];if(!p)return[];var moves=pseudo(s.board,r,c,false).filter(function(to){var n=applyRaw(s,{from:[r,c],to:to},false);return n&&!inCheck(n.board,p.side);});if(p.game==="chess"&&p.kind==="K"&&p.side==="chess"&&r===0&&c===5){if(canCastle(s,"chess","queen"))moves.push([0,3]);if(canCastle(s,"chess","king"))moves.push([0,7]);}return moves;}
+function legalMovesFor(s,r,c){var p=s.board[r][c];if(!p)return[];var moves=pseudo(s.board,r,c,false).filter(function(to){var testPromotion=p.game==="chess"&&p.kind==="P"&&to[0]===8?"Q":false;var n=applyRaw(s,{from:[r,c],to:to},testPromotion);return n&&!inCheck(n.board,p.side);});if(p.game==="chess"&&p.kind==="K"&&p.side==="chess"&&r===0&&c===5){if(canCastle(s,"chess","queen"))moves.push([0,3]);if(canCastle(s,"chess","king"))moves.push([0,7]);}return moves;}
 function validateMove(s,m,side){
 if(!s||s.winner||!m||s.turn!==side||m.side&&m.side!==side||!Array.isArray(m.to)||m.to.length!==2||!inside(m.to[0],m.to[1]))return false;
 var next;
